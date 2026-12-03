@@ -105,8 +105,8 @@ defmodule Dspy.Signature do
       instruction_section(signature),
       adapter.format_instructions(signature, opts),
       field_descriptions_section(signature),
-      examples_section(examples, signature),
-      input_section(signature)
+      examples_section(examples, signature, adapter),
+      input_section(signature, adapter, examples)
     ]
 
     sections
@@ -491,9 +491,26 @@ defmodule Dspy.Signature do
     "#{label} Fields:\n#{field_lines}"
   end
 
-  defp examples_section([], _signature), do: nil
+  defp examples_section([], _signature, _adapter), do: nil
 
-  defp examples_section(examples, signature) do
+  defp examples_section(examples, signature, adapter) do
+    if adapter_owns_examples?(adapter) do
+      # Adapter-owned few-shot demo rendering (e.g. the JSON adapter renders
+      # structured demo values as deterministic JSON envelopes instead of the
+      # label-based generic format). Keep the same section order.
+      case adapter.format_examples(signature, examples) do
+        text when is_binary(text) ->
+          if text == "", do: nil, else: "Examples:\n\n#{text}"
+
+        _ ->
+          generic_examples_section(examples, signature)
+      end
+    else
+      generic_examples_section(examples, signature)
+    end
+  end
+
+  defp generic_examples_section(examples, signature) do
     example_text =
       examples
       |> Enum.with_index(1)
@@ -503,6 +520,10 @@ defmodule Dspy.Signature do
       |> Enum.join("\n\n")
 
     "Examples:\n\n#{example_text}"
+  end
+
+  defp adapter_owns_examples?(adapter) do
+    Code.ensure_loaded?(adapter) and function_exported?(adapter, :format_examples, 2)
   end
 
   defp format_example(example, signature, idx) do
@@ -553,7 +574,19 @@ defmodule Dspy.Signature do
 
   defp format_field_value(value), do: inspect(value, pretty: false, limit: 100, sort_maps: true)
 
-  defp input_section(signature) do
+  defp input_section(signature, adapter, examples) do
+    # A few-shot JSON request owns its live-input section: input fields with
+    # the [input] placeholder and no trailing output labels (the few-shot
+    # prompt must not suggest literal output labels after the live input).
+    if examples != [] and
+         Code.ensure_loaded?(adapter) and function_exported?(adapter, :format_live_section, 1) do
+      adapter.format_live_section(signature)
+    else
+      generic_input_section(signature)
+    end
+  end
+
+  defp generic_input_section(signature) do
     placeholder_inputs =
       signature.input_fields
       |> Enum.map(fn field ->

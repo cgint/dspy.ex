@@ -8,6 +8,17 @@ This repo ships in **small, user-usable slices**.
 
 ## Consumer notes
 
+### JSONAdapter few-shot demo envelopes in v0.4.13
+
+- `JSONAdapter` now renders few-shot demos as canonical sorted JSON envelopes
+  (independent live-field placeholder safety, `Jason.OrderedObject` collision
+  checks), while retaining v0.4.10 zero-shot prompt-schema byte parity and the
+  same native `:output_contract` behaviour as v0.4.10.
+- This is the v0.4.12 port kept on the v0.4.10 dependency line: `mix.exs` pins
+  v0.4.10's exact deps (unpatched `jsv`/`idna`/`req_llm`), so it is the drop-in
+  line for consumers pinned to that compatibility window (e.g. overview-app).
+- Evidence: [plan/current/STATUS.md](../plan/current/STATUS.md) (Log, 2026-12-03).
+
 ### M1-a evaluate output options (fix round 2, 2026-09-29)
 
 M1-a adds the upstream `EvaluationResult` output options to
@@ -76,6 +87,7 @@ The table below is maintained on `main`, but links are **tag-pinned** so they do
 
 | Tag | What you get | Evidence (tag-pinned) |
 |---|---|---|
+| `v0.4.13` | **JSONAdapter demo envelope parity.** Canonical sorted JSON-envelope few-shot demo rendering with independent live-field placeholder safety and `Jason.OrderedObject` collision checks; zero-shot prompt-schema output stays byte-identical to v0.4.10; dependency line (`mix.exs` + `mix.lock`) unchanged from v0.4.10. | [Release evidence at v0.4.13](../plan/current/STATUS.md) (Log), [focused tests](../test/signature/json_adapter_demo_edge_cases_test.exs) and [envelope tests](../test/signature/json_adapter_demo_envelope_test.exs). |
 | `v0.4.10` | **Safe logging for adapter retries, exhaustion, and ReqLLM native fallback.** Failure reasons use fixed summaries, valid HTTP status codes, and allowlisted reason tags. Provider error text and nested payloads are omitted from those messages. | Offline Linux Docker verified version `0.4.10`, 16 focused tests (`adapter_pipeline_edge_cases_test.exs` and `req_llm_adapter_test.exs`), and 33 `consumer_contract` tests. |
 | `v0.4.9` | **Log-safe adapter retry reasons** (continues OpenSpec `adapter-retry-observability-logging`) — routes all four retry/exhaustion log lines through a new `format_reason/1` so a `%ReqLLM.Error.API.Request{}` (or any exception) renders as its `Exception.message/1` summary (e.g. `"API request failed: timeout"`), meaning its `request_body` (the full prompt + output contract), `response_body`, and `headers` **never** reach a log line; non-exception reasons are `inspect/1`-truncated to 300 chars. Also corrects the retries-exhausted level from `:info` to `:debug` (the terminal "gave up" line is diagnostic detail, not an operator-visible warning — the observable contract and return tuples are unchanged; this is a log-level-only change). | `LeakyLM` no-leak test in `adapter_pipeline_edge_cases` proves a real `%ReqLLM.Error.API.Request{}` with a secret body logs only the summary; focused retry + consumer-contract tests pass (`adapter_pipeline_edge_cases`, `typed_output_retry`, `untyped_output_retry_default_adapter`, `max_output_retries_settings_default`, `test/consumer_contract`); `mix compile --warnings-as-errors` clean; `mix format --check-formatted` clean. |
 | `v0.4.8` | **Adapter retry observability** (OpenSpec `adapter-retry-observability-logging`) — the two previously-silent retry loops in `Dspy.Signature.Adapter.Pipeline` now log: each **retry attempt** (transport via `max_retries`, output parse/validate via `max_output_retries`) at the **`:debug`** level, and **retries-exhausted** (the terminal "gave up" moment) at the **`:info`** level. Lines are stable and greppable: `dspy.adapter_retry` / `dspy.adapter_exhausted` with a `kind=` field (`transport`|`output`), the stable `call_id` (the `make_ref` that spans both retry kinds for one call), and a kind-specific attempt counter. Log-only: **no** callback event, **no** `Settings` key, **no** change to `Pipeline.run/4` or any `{:ok,_}`/`{:error,_}` return shape. This is what lets a long LM-heavy run distinguish "one slow call" from "N retried calls". | focused retry tests pass (`adapter_pipeline_edge_cases`, `typed_output_retry`, `untyped_output_retry_default_adapter`, `max_output_retries_settings_default`); `mix compile --warnings-as-errors` clean. |

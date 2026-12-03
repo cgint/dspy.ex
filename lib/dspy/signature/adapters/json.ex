@@ -88,6 +88,7 @@ defmodule Dspy.Signature.Adapters.JSONAdapter do
 
   defp field_schema!(field) do
     schema = %{"type" => primitive_json_type(field.type)}
+
     if is_list(Map.get(field, :one_of)), do: Map.put(schema, "enum", field.one_of), else: schema
   end
 
@@ -108,6 +109,174 @@ defmodule Dspy.Signature.Adapters.JSONAdapter do
   defp example_value(%{"type" => "number"}), do: 0
   defp example_value(%{"type" => "boolean"}), do: false
   defp example_value(_), do: ""
+
+  # --- Adapter-owned few-shot demo rendering ---------------------------
+  #
+  # The JSON adapter owns the `Examples:` section for a few-shot request.
+  # Each kept demo renders, in signature order:
+  #   * one `FieldName: value` line per declared input field
+  #     (binary values verbatim, structured values as canonical JSON), then
+  #   * ONE compact deterministic JSON object envelope on the next line:
+  #     `{"<output_field>": <json_value>, ...}` (no labels, no `inspect/1`).
+  #
+  # Demo completeness: a demo is skipped when any declared input field is
+  # missing/nil or any declared (non-tool_calls) output field is absent.
+  # Text outputs are selected with Dspy.Attrs.fetch/2 (atom keys win over
+  # string keys); explicit nil is preserved as JSON `null`. Transport-level
+  # `:tool_calls` outputs are excluded from envelopes entirely.
+
+  @doc false
+  def format_examples(%Dspy.Signature{} = signature, examples) when is_list(examples) do
+    examples
+    |> Enum.filter(fn example -> demo_complete?(signature, example) end)
+    |> Enum.with_index(1)
+    |> Enum.map(fn {example, idx} -> render_example(example, signature, idx) end)
+    |> Enum.join("\n\n")
+  end
+
+  @doc false
+  def format_live_section(%Dspy.Signature{} = signature) when is_list(signature.input_fields) do
+    signature.input_fields
+    |> Enum.map(fn field ->
+      "#{String.capitalize(Atom.to_string(field.name))}: [input]"
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp demo_complete?(signature, example) do
+    inputs_complete? =
+      Enum.all?(signature.input_fields, fn field ->
+        case Dspy.Attrs.fetch(example, field.name) do
+          {:ok, value} -> not is_nil(value)
+          :error -> false
+        end
+      end)
+
+    outputs_complete? =
+      signature.output_fields
+      |> Enum.reject(&(&1.type == :tool_calls))
+      |> Enum.all?(fn field ->
+        match?({:ok, _value}, Dspy.Attrs.fetch(example, field.name))
+      end)
+
+    inputs_complete? and outputs_complete?
+  end
+
+  defp render_example(example, signature, idx) do
+    input_lines =
+      Enum.map(signature.input_fields, fn field ->
+        {:ok, value} = Dspy.Attrs.fetch(example, field.name)
+
+        "#{String.capitalize(Atom.to_string(field.name))}: #{render_input_value(value)}"
+      end)
+
+    (["Example #{idx}:" | input_lines] ++ [envelope_for(example, signature)])
+    |> Enum.join("\n")
+  end
+
+  # Binary values are written verbatim; everything else is canonical JSON.
+  defp render_input_value(value) when is_binary(value), do: value
+
+  defp render_input_value(value) do
+    value |> canonical_json!() |> Jason.encode!()
+  end
+
+  defp envelope_for(example, signature) do
+    pairs =
+      signature.output_fields
+      |> Enum.reject(&(&1.type == :tool_calls))
+      |> Enum.map(fn field ->
+        {:ok, value} = Dspy.Attrs.fetch(example, field.name)
+        {Atom.to_string(field.name), canonical_json!(value)}
+      end)
+
+    pairs
+    |> Enum.sort_by(fn {key, _value} -> key end)
+    |> Jason.OrderedObject.new()
+    |> Jason.encode!()
+  end
+
+  # Canonical, deterministic JSON for structured demo values:
+  # * object keys are normalized to strings, sorted recursively and emitted as
+  #   Jason.OrderedObject (stable across map-insertion orders),
+  # * arrays keep their declared order,
+  # * structs preserve module-defined Jason.Encoder implementations where
+  #   available, with a recursive field-map fallback otherwise,
+  # * atom/string key collisions after normalization are rejected with
+  #   ArgumentError.
+  defp canonical_json!(value)
+       when is_binary(value) or is_number(value) or is_boolean(value) or is_nil(value),
+       do: value
+
+  defp canonical_json!(value) when is_atom(value), do: Atom.to_string(value)
+
+  defp canonical_json!(value) when is_list(value), do: Enum.map(value, &canonical_json!/1)
+
+  defp canonical_json!(%_{} = struct) do
+    cond do
+      # An ordered object built by callers: validate the pairs BEFORE any
+      # map construction (Map.new would silently discard duplicate/colliding
+      # entries), then re-canonicalize in place.
+      is_struct(struct, Jason.OrderedObject) ->
+        canonical_pairs!(struct.values)
+
+      has_json_encoder?(struct) ->
+        struct
+        |> Jason.encode!()
+        |> Jason.decode!()
+        |> canonical_json!()
+
+      true ->
+        struct
+        |> Map.from_struct()
+        |> canonical_map!()
+    end
+  end
+
+  defp canonical_json!(value) when is_map(value), do: canonical_map!(value)
+
+  defp canonical_map!(map) when is_map(map) do
+    canonical_pairs!(Enum.to_list(map))
+  end
+
+  defp canonical_pairs!(pairs) when is_list(pairs) do
+    pairs =
+      Enum.map(pairs, fn {key, value} ->
+        {normalize_map_key!(key), canonical_json!(value)}
+      end)
+
+    pairs
+    |> Enum.group_by(fn {key, _value} -> key end)
+    |> Enum.each(fn {key, group} ->
+      if length(group) > 1 do
+        raise ArgumentError,
+              "JSON demo encoding rejected colliding keys after normalization: " <>
+                "#{inspect(key)} (#{inspect(Enum.map(group, fn {k, _v} -> k end))})"
+      end
+    end)
+
+    pairs
+    |> Enum.sort_by(fn {key, _value} -> key end)
+    |> Jason.OrderedObject.new()
+  end
+
+  defp normalize_map_key!(key) when is_binary(key), do: key
+  defp normalize_map_key!(key) when is_atom(key), do: Atom.to_string(key)
+  defp normalize_map_key!(key) when is_integer(key), do: Integer.to_string(key)
+  defp normalize_map_key!(key) when is_number(key), do: to_string(key)
+
+  defp normalize_map_key!(key) do
+    raise ArgumentError,
+          "JSON demo encoding cannot serialize map keys of type: #{inspect(key)}"
+  end
+
+  defp has_json_encoder?(struct) do
+    case Jason.Encoder.impl_for(struct) do
+      Jason.Encoder.Any -> false
+      nil -> false
+      _impl -> true
+    end
+  end
 
   # JSONAdapter keyset contract: require all declared output keys; ignore extras.
   defp enforce_output_keyset(%Dspy.Signature{} = signature, decoded_map)

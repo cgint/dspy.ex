@@ -8,7 +8,7 @@ defmodule Dspy.StringKeysTest do
   """
   use ExUnit.Case, async: false
 
-  alias Dspy.{Example, Prediction, Signature, Trainset}
+  alias Dspy.{Example, Prediction, Trainset}
   alias Dspy.Metrics
   alias Dspy.Signature.Adapters.{Default, JSONAdapter}
 
@@ -190,18 +190,27 @@ defmodule Dspy.StringKeysTest do
                  "Input Fields:\n- question: q\n\n" <>
                  "Output Fields:\n- answer: a\n\n" <>
                  "Examples:\n\n" <>
-                 "Example 1:\nQuestion: DEMO_Q\nAnswer: DEMO_A\n\n" <>
-                 "Example 2:\nQuestion: MISSING_Q\nAnswer: \n\n" <>
-                 "Question: Q?\nAnswer:"
+                 "Example 1:\nQuestion: DEMO_Q\n{\"answer\":\"DEMO_A\"}\n\n" <>
+                 "Question: Q?"
 
-  test "row 7: atom-keyed demo prompts byte-identical to 3fcbea1" do
-    demos = [
-      Example.new(%{question: "DEMO_Q", answer: "DEMO_A"}),
-      Example.new(%{question: "MISSING_Q"})
-    ]
+  for {adapter, golden, label} <- [
+        {Default, @default_golden, "default"},
+        {JSONAdapter, @json_golden, "JSON"}
+      ] do
+    test "row 7: #{label} golden and atom/string demo key parity" do
+      atom_demos = [
+        Example.new(%{question: "DEMO_Q", answer: "DEMO_A"}),
+        Example.new(%{question: "MISSING_Q"})
+      ]
 
-    assert capture_prompt(demos, Default, %{question: "Q?"}) == @default_golden
-    assert capture_prompt(demos, JSONAdapter, %{question: "Q?"}) == @json_golden
+      string_demos = [
+        Example.new(%{"question" => "DEMO_Q", "answer" => "DEMO_A"}),
+        Example.new(%{"question" => "MISSING_Q"})
+      ]
+
+      assert capture_prompt(atom_demos, unquote(adapter), %{question: "Q?"}) == unquote(golden)
+      assert capture_prompt(string_demos, unquote(adapter), %{question: "Q?"}) == unquote(golden)
+    end
   end
 
   # ---------------------------------------------------------------------------

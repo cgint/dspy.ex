@@ -114,13 +114,95 @@ defmodule Dspy.Signature.AdapterPipeline do
   def legacy_prompt(%Signature{} = signature, inputs, demos, adapter, opts \\ [])
       when is_map(inputs) and is_list(demos) and is_atom(adapter) and is_list(opts) do
     prompt_template = Signature.to_prompt(signature, demos, adapter: adapter)
-    fill_inputs(prompt_template, signature, inputs)
+    fill_inputs(prompt_template, signature, inputs, adapter, demos)
   end
 
   defp all_images?(list) when is_list(list),
     do: list != [] and Enum.all?(list, &match?(%Dspy.Image{}, &1))
 
-  defp fill_inputs(prompt_template, %Signature{} = signature, inputs)
+  defp fill_inputs(prompt_template, %Signature{} = signature, inputs, adapter, demos)
+       when is_binary(prompt_template) and is_map(inputs) do
+    if few_shot_live_section?(adapter, demos) do
+      fill_live_section_only(prompt_template, signature, inputs)
+    else
+      generic_fill_inputs(prompt_template, signature, inputs)
+    end
+  end
+
+  # The few-shot JSON path owns its live-input section: the [input]
+  # placeholders in it must be substituted without touching literal
+  # "[input]" text inside rendered demos.
+  defp few_shot_live_section?(adapter, demos) do
+    demos != [] and
+      Code.ensure_loaded?(adapter) and
+      function_exported?(adapter, :format_live_section, 1)
+  end
+
+  defp fill_live_section_only(prompt_template, %Signature{} = signature, inputs) do
+    live = live_section_template(signature)
+
+    cond do
+      live == "" ->
+        # Signature declares no input fields; nothing to substitute.
+        prompt_template
+
+      String.ends_with?(prompt_template, live) ->
+        byte_count = byte_size(prompt_template)
+        prefix = binary_part(prompt_template, 0, byte_count - byte_size(live))
+
+        prefix <> render_live_fields(signature, inputs)
+
+      true ->
+        raise ArgumentError,
+              "few-shot JSON prompt template does not end with the live input section; " <>
+                "the live-input section must be rendered last by the adapter"
+    end
+  end
+
+  # Each live input field is rendered independently from its own label and
+  # live value, then joined. Values are never produced by running sequential
+  # String.replace over an already-joined section, so a value that literally
+  # contains "Second: [input]" (or "[input]") can never be mutated by a
+  # later field's substitution.
+  defp render_live_fields(%Signature{} = signature, inputs) do
+    signature.input_fields
+    |> Enum.map(fn %{name: name} ->
+      label = String.capitalize(Atom.to_string(name))
+
+      case fetch_input(inputs, name) do
+        :error ->
+          "#{label}: [input]"
+
+        {:ok, value} ->
+          "#{label}: #{render_live_value(value)}"
+      end
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp render_live_value(%Dspy.Attachments{}), do: "<attachments>"
+
+  defp render_live_value(%Dspy.Image{}), do: image_ref_token()
+
+  defp render_live_value(list) when is_list(list) do
+    if all_images?(list) do
+      list |> Enum.map(fn _image -> image_ref_token() end) |> Enum.join(" ")
+    else
+      format_input_value(list)
+    end
+  end
+
+  defp render_live_value(value), do: format_input_value(value)
+
+  defp live_section_template(%Signature{} = signature) do
+    signature.input_fields
+    |> Enum.map(fn field ->
+      "#{String.capitalize(Atom.to_string(field.name))}: [input]"
+    end)
+    |> Enum.join("\n")
+  end
+
+  defp generic_fill_inputs(prompt_template, %Signature{} = signature, inputs)
        when is_binary(prompt_template) and is_map(inputs) do
     Enum.reduce(signature.input_fields, prompt_template, fn %{name: name}, acc ->
       placeholder = "[input]"
