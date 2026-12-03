@@ -7,9 +7,6 @@ defmodule Dspy.Tools do
   - ReAct loop: `Dspy.Tools.React` (incl. tool start/end callbacks via `Dspy.Tools.Callback`)
   - Function-calling helper: `Dspy.Tools.FunctionCalling` (uses request maps)
 
-  Note: the global `ToolRegistry` is a convenience GenServer and is **not required** for the
-  proven ReAct workflow.
-
   For the current stable surface + evidence, see `docs/OVERVIEW.md`.
   """
 
@@ -44,65 +41,6 @@ defmodule Dspy.Tools do
             retry_attempts: pos_integer(),
             validation_schema: map() | nil
           }
-  end
-
-  defmodule ToolRegistry do
-    @moduledoc """
-    Registry for managing available tools.
-    """
-
-    use GenServer
-
-    def start_link(opts \\ []) do
-      GenServer.start_link(__MODULE__, opts, name: __MODULE__)
-    end
-
-    def init(_opts) do
-      {:ok, %{tools: %{}, categories: %{}}}
-    end
-
-    def register_tool(%Tool{} = tool) do
-      GenServer.call(__MODULE__, {:register, tool})
-    end
-
-    def get_tool(name) do
-      GenServer.call(__MODULE__, {:get, name})
-    end
-
-    def list_tools do
-      GenServer.call(__MODULE__, :list)
-    end
-
-    def search_tools(query) do
-      GenServer.call(__MODULE__, {:search, query})
-    end
-
-    def handle_call({:register, tool}, _from, state) do
-      updated_tools = Map.put(state.tools, tool.name, tool)
-      {:reply, :ok, %{state | tools: updated_tools}}
-    end
-
-    def handle_call({:get, name}, _from, state) do
-      tool = Map.get(state.tools, name)
-      {:reply, tool, state}
-    end
-
-    def handle_call(:list, _from, state) do
-      tools = Map.values(state.tools)
-      {:reply, tools, state}
-    end
-
-    def handle_call({:search, query}, _from, state) do
-      matching_tools =
-        state.tools
-        |> Map.values()
-        |> Enum.filter(fn tool ->
-          String.contains?(String.downcase(tool.name), String.downcase(query)) or
-            String.contains?(String.downcase(tool.description), String.downcase(query))
-        end)
-
-      {:reply, matching_tools, state}
-    end
   end
 
   defmodule FunctionCalling do
@@ -638,68 +576,6 @@ defmodule Dspy.Tools do
 
   # Public API
 
-  defp ensure_tool_registry_started do
-    case Process.whereis(ToolRegistry) do
-      pid when is_pid(pid) ->
-        :ok
-
-      nil ->
-        case ToolRegistry.start_link([]) do
-          {:ok, _pid} -> :ok
-          {:error, {:already_started, _pid}} -> :ok
-          {:error, reason} -> {:error, reason}
-        end
-    end
-  end
-
-  @doc """
-  Register a tool in the global registry.
-
-  The ToolRegistry is started on-demand.
-  """
-  def register_tool(%Tool{} = tool) do
-    case ensure_tool_registry_started() do
-      :ok -> ToolRegistry.register_tool(tool)
-      {:error, reason} -> {:error, reason}
-    end
-  end
-
-  @doc """
-  Get a tool by name from the registry.
-
-  The ToolRegistry is started on-demand.
-  """
-  def get_tool(name) do
-    case ensure_tool_registry_started() do
-      :ok -> ToolRegistry.get_tool(name)
-      {:error, _reason} -> nil
-    end
-  end
-
-  @doc """
-  List all registered tools.
-
-  The ToolRegistry is started on-demand.
-  """
-  def list_tools do
-    case ensure_tool_registry_started() do
-      :ok -> ToolRegistry.list_tools()
-      {:error, _reason} -> []
-    end
-  end
-
-  @doc """
-  Search for tools by name or description.
-
-  The ToolRegistry is started on-demand.
-  """
-  def search_tools(query) do
-    case ensure_tool_registry_started() do
-      :ok -> ToolRegistry.search_tools(query)
-      {:error, _reason} -> []
-    end
-  end
-
   @doc """
   Create a new tool.
   """
@@ -800,17 +676,6 @@ defmodule Dspy.Tools do
   def create_react_agent(lm, tools \\ [], opts \\ []) do
     all_tools = builtin_tools() ++ tools
     React.new(lm, all_tools, opts)
-  end
-
-  @doc """
-  Initialize the tool system.
-  """
-  def start_link(opts \\ []) do
-    children = [
-      {ToolRegistry, opts}
-    ]
-
-    Supervisor.start_link(children, strategy: :one_for_one)
   end
 
   @doc false
