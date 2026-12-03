@@ -1,5 +1,10 @@
 # Status
 
+> **2026-12-03 — `v0.7.0` OTP hardening, Hex `req_llm 1.31` upgrade, and core cleanup.**
+> PRs #116–#121 landed Waves 0–4A (all `Task.async`/`Task.async_stream` sites and `ReqLLM` stream owners supervised under `Dspy.TaskSupervisor` with bounded shutdown escalation; 16× OpenAI `429` retry amplification removed; ETS reads for `Settings`/`LM.Cache` and non-blocking `DiskCache`/`Batcher` I/O; `:file.sync/1` on checkpoints), replaced the `req_llm` git pin with Hex `~> 1.31` (`llm_db ~> 2026.11`, removing the `zoi` cap), decomposed `Adapter.Pipeline`, shipped S055 `Prediction` metric score normalization, deleted unused singletons/stubs (`ToolRegistry`, `InMemoryRetriever`, `VectorStore`, `OpenAIEmbeddings`, `ChromaDB`), and quarantined `ColBERTv2`, `BootstrapFinetune`, and `BetterTogether` to `extras/`.
+> Cut tag `v0.7.0`.
+> **Post-`v0.7.0` backlog:** (1) design note for `forward` context propagation (avoiding collision with public `Dspy.Context`) + `Predict`/`Composite` decoupling and declared struct fields; (2) S002 `history_suppression` in its own PR; (3) baseline `.credo.exs`; (4) secondary P2s (`BootstrapFewShot` chunk timeout, `DiskCache` publish serialization, `Batcher` hung worker timeout) and coordinated consumer lockfile upgrades.
+
 > **S059 and S060, corpus embedding retrieval.** An immutable index
 > uses `Dspy.Embedder` for exact text retrieval. Results carry passages
 > and corpus indices, with similarity scores in the scored view.
