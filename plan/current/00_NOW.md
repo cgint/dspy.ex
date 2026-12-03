@@ -2,8 +2,11 @@
 
 ## Current baseline
 
-As of 2026-11-21, the parity target is Python DSPy 3.5.0. The port remains
-Elixir-native, with compatibility checks for the five apps that use it.
+As of 2026-12-03, the latest release is **`v0.7.0`** (parity target remains Python DSPy 3.5.0, Elixir-native, with compatibility checks for the five apps that use it).
+
+Since `v0.6.0`, `v0.7.0` ships streaming (composite, parallel, SSE, JSON/XML field streaming, tool progress), OTP hardening Waves 0–4A (PRs #116–#121: `Dspy.TaskSupervisor` across all task and `ReqLLM` stream owner sites, single HTTP retry owner, ETS `Settings`/`LM.Cache`, non-blocking `DiskCache`/`Batcher`), Hex `req_llm ~> 1.31` / `llm_db ~> 2026.11` (removing the `zoi` cap), S055 `Prediction` metric scores, `Adapter.Pipeline` decomposition, and Option A core cleanup (`ToolRegistry`, `InMemoryRetriever`, `VectorStore`, dead stubs removed; `ColBERTv2`/`BootstrapFinetune`/`BetterTogether` quarantined to `extras/`). Minor version `v0.7.0` reflects this breaking dependency and cleanup wave rather than strict M4-only milestone numbering.
+
+Post-`v0.7.0` next items: design note for `forward` context + `Predict`/`Composite` decoupling → S002 `history_suppression` → baseline `.credo.exs` → coordinated consumer lockfile bumps.
 
 The reviewed inventory has 162 rows. Of these, 152 are in scope and 10 are
 approved exclusions. Two are done, 66 are partial, and 84 are missing.

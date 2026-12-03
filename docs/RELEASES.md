@@ -8,13 +8,12 @@ This repo ships in **small, user-usable slices**.
 
 ## Consumer notes
 
-### Zoi compatibility
+### Zoi & ReqLLM compatibility
 
-Fresh installs require Zoi `>= 0.14.0 and < 0.20.0` while dspy.ex uses
-LLMDB 2026.5.2 through ReqLLM. Zoi 0.20 rejects duplicate provider keys
-during LLMDB startup. Applications that require Zoi 0.20 or newer will
-see a dependency resolution conflict. Existing compatible locks can
-keep their selected Zoi version.
+Starting in `v0.7.0`, `dspy.ex` depends on Hex `{:req_llm, "~> 1.31"}`, `{:llm_db, "~> 2026.11"}`,
+and `{:req, "~> 0.7"}`. The previous `req_llm` git pin and manual `zoi < 0.20.0` cap have been
+removed. Consumers upgrading from `v0.6.0` or earlier should run `mix deps.update req_llm llm_db zoi`
+(and `swoosh` to `>= 1.30.0` if using `swoosh` alongside `idna ~> 8.0`).
 
 ### Corpus embedding retrieval
 
@@ -769,6 +768,7 @@ The table below is maintained on `main`, but links are **tag-pinned** so they do
 
 | Tag | What you get | Evidence (tag-pinned) |
 |---|---|---|
+| `v0.7.0` | **OTP hardening, Hex `req_llm 1.31` upgrade, streaming, and core cleanup.** Moves all parallel/eval/tool/teleprompt tasks and `ReqLLM` stream owners onto `Dspy.TaskSupervisor` with bounded shutdown escalation; eliminates 16× OpenAI `429` retry amplification; serves `Settings` and `LM.Cache` reads from ETS and moves `DiskCache`/`Batcher` I/O off GenServers; replaces the `req_llm` git pin with Hex `~> 1.31` (`llm_db ~> 2026.11`, removing the `zoi` cap); adds `Prediction` metric scores (S055) and streaming (composite, parallel, SSE, JSON/XML field streaming, tool progress); decomposes `Adapter.Pipeline`; removes unused singletons/stubs (`ToolRegistry`, `InMemoryRetriever`, `VectorStore`, `OpenAIEmbeddings`, `ChromaDB`) and quarantines `ColBERTv2`, `BootstrapFinetune`, and `BetterTogether` to `extras/`. | [OTP best practices](https://github.com/cgint/dspy.ex/blob/v0.7.0/docs/stack-best-practices.md), [supervised tasks ownership tests](https://github.com/cgint/dspy.ex/blob/v0.7.0/test/supervised_tasks_ownership_test.exs), [Prediction metric tests](https://github.com/cgint/dspy.ex/blob/v0.7.0/test/evaluate/prediction_metric_test.exs), and [consumer contracts](https://github.com/cgint/dspy.ex/tree/v0.7.0/test/consumer_contract). |
 | `v0.6.0` | **M3a provider hardening.** Predictors distinguish transient and permanent provider failures while preserving error tuples. The opt-in LM cache offers bounded memory and disk storage. Disk support starts with stock ReqLLM OpenAI `gpt-4.1-mini` Responses. This release also fixes signed numeric output and radix handling. | [Offline retry and restart example](https://github.com/cgint/dspy.ex/blob/v0.6.0/examples/offline/provider_retry_disk_cache_offline.exs), [fresh-process disk test](https://github.com/cgint/dspy.ex/blob/v0.6.0/test/lm/disk_cache_test.exs), and [consumer contracts](https://github.com/cgint/dspy.ex/tree/v0.6.0/test/consumer_contract). |
 | `v0.5.0` | **M2-a: Save and reuse optimized programs.** BootstrapRS trains composite programs. Native JSON v1 restores learned state by typed predictor slot into a caller-built program with caller-supplied LM bindings. This release also includes parsed completions, scoped concurrency, and ordered embedding batches. Review the [sampling changes](#sampling-after-v0411) before reusing seeded baselines. | [Fresh-BEAM BootstrapRS test](https://github.com/cgint/dspy.ex/blob/v0.5.0/test/module_program_state_fresh_process_test.exs), [checkpoint contract](https://github.com/cgint/dspy.ex/tree/v0.5.0/openspec/changes/m2a-save-load-state), and [consumer contract](https://github.com/cgint/dspy.ex/tree/v0.5.0/test/consumer_contract). |
 | `v0.4.11` | **Stabilization.** Includes the v0.4.10 provider-log redaction, patched JSV and idna floors, the ReqLLM pin, a supervised in-memory cache, early failure-score validation, and answer-only comparison attempts for blank rationales. Compatibility gates cover native structured output and fallback. | [Offline evaluation example](https://github.com/cgint/dspy.ex/blob/v0.4.11/examples/offline/semantic_f1_evaluation_offline.exs), [consumer contract](https://github.com/cgint/dspy.ex/tree/v0.4.11/test/consumer_contract), and [reviewed parity baseline](https://github.com/cgint/dspy.ex/blob/v0.4.11/plan/current/UPSTREAM_RECOUNT.md). |

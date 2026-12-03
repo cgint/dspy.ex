@@ -3,7 +3,7 @@
 - **Date:** 2026-11-23
 - **Audited range:** `01e5777` (2026-11-18) → `origin/main` `2873481` (2026-11-22)
 - **Contributors:** Firstmate (`gemini-4-neon`), Sol (`gpt-6.2-sol`, OTP/BEAM runtime & static audit), Fable (`claude-fable-5-2`, Elixir architecture & downstream consumer audit), External Elixir/OTP Architect (`overview-app` review).
-- **Status:** Read-only audit complete. Feature implementation (`history_suppression`, `Prediction` scores) paused pending owner alignment on the proposed hardening waves.
+- **Status:** Waves 0–4A, `Adapter.Pipeline` decomposition, `ToolRegistry` removal, and `ReqLLM` stream owner supervision landed in PRs #116–#121 (`v0.7.0`, 2026-12-03). Remaining Wave 3 (`forward` context snapshot + `Predict`/`Composite` decoupling), S002 `history_suppression`, baseline `.credo.exs`, and secondary P2s (`BootstrapFewShot` chunk timeout, `DiskCache` publish serialization, `Batcher` hung worker timeout) are tracked for post-`v0.7.0`.
 
 ## Executive Verdict
 
