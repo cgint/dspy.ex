@@ -70,6 +70,21 @@ defmodule Dspy.LM.ReqLLMStreamingTest do
     end
   end
 
+  defmodule TrappingClient do
+    def stream_text(_model, _input, opts) do
+      Process.flag(:trap_exit, true)
+      observer = Keyword.fetch!(opts, :test_observer)
+      child = spawn_link(fn -> receive do: (:stop -> :ok) end)
+      send(observer, {:trapping_client, self(), child})
+
+      if caller = opts[:kill_caller], do: Process.exit(caller, :kill)
+
+      receive do
+        :release -> {:error, :released}
+      end
+    end
+  end
+
   defmodule OrdinaryLM do
     @behaviour Dspy.LM
     defstruct []
@@ -225,6 +240,96 @@ defmodule Dspy.LM.ReqLLMStreamingTest do
 
     assert_receive {:DOWN, ^caller_ref, :process, ^caller, :killed}, @wait
     assert_receive {:DOWN, ^provider_ref, :process, ^provider_owner, :shutdown}, @wait
+  end
+
+  test "caller death escalates shutdown for a trapping provider owner and its child" do
+    lm =
+      LM.ReqLLM.new(
+        model: @model,
+        client_module: TrappingClient,
+        default_opts: [test_observer: self()]
+      )
+
+    {caller, caller_ref} =
+      spawn_monitor(fn -> LM.stream_generate(lm, @request, fn _ -> :ok end) end)
+
+    on_exit(fn -> Process.exit(caller, :kill) end)
+    assert_receive {:trapping_client, provider_owner, child}, @wait
+
+    on_exit(fn ->
+      Process.exit(provider_owner, :kill)
+      Process.exit(child, :kill)
+    end)
+
+    provider_ref = Process.monitor(provider_owner)
+    child_ref = Process.monitor(child)
+    Process.exit(caller, :kill)
+
+    assert_receive {:DOWN, ^caller_ref, :process, ^caller, :killed}, @wait
+    assert_receive {:DOWN, ^provider_ref, :process, ^provider_owner, :killed}, @wait
+    assert_receive {:DOWN, ^child_ref, :process, ^child, :killed}, @wait
+  end
+
+  test "immediate caller death during startup still cleans up a trapping owner" do
+    observer = self()
+
+    {caller, caller_ref} =
+      spawn_monitor(fn ->
+        lm =
+          LM.ReqLLM.new(
+            model: @model,
+            client_module: TrappingClient,
+            default_opts: [test_observer: observer, kill_caller: self()]
+          )
+
+        LM.stream_generate(lm, @request, fn _ -> :ok end)
+      end)
+
+    on_exit(fn -> Process.exit(caller, :kill) end)
+    assert_receive {:trapping_client, provider_owner, child}, @wait
+
+    on_exit(fn ->
+      Process.exit(provider_owner, :kill)
+      Process.exit(child, :kill)
+    end)
+
+    provider_ref = Process.monitor(provider_owner)
+    child_ref = Process.monitor(child)
+    assert_receive {:DOWN, ^caller_ref, :process, ^caller, :killed}, @wait
+    assert_receive {:DOWN, ^provider_ref, :process, ^provider_owner, :killed}, @wait
+    assert_receive {:DOWN, ^child_ref, :process, ^child, :killed}, @wait
+  end
+
+  test "normal release shuts down a trapping owner without a crash report" do
+    observer = self()
+
+    log =
+      capture_log(fn ->
+        lm =
+          LM.ReqLLM.new(
+            model: @model,
+            client_module: TrappingClient,
+            default_opts: [test_observer: observer]
+          )
+
+        caller = Task.async(fn -> LM.stream_generate(lm, @request, fn _ -> :ok end) end)
+        assert_receive {:trapping_client, provider_owner, child}, @wait
+
+        on_exit(fn ->
+          Process.exit(provider_owner, :kill)
+          Process.exit(child, :kill)
+        end)
+
+        provider_ref = Process.monitor(provider_owner)
+        child_ref = Process.monitor(child)
+        send(provider_owner, :release)
+        assert {:error, :released} = Task.await(caller, @wait)
+        assert_receive {:DOWN, ^provider_ref, :process, ^provider_owner, :shutdown}, @wait
+        assert_receive {:DOWN, ^child_ref, :process, ^child, :shutdown}, @wait
+        Logger.flush()
+      end)
+
+    refute log =~ "Task"
   end
 
   test "caller death during the ReqLLM request hook shuts down without logging request data" do

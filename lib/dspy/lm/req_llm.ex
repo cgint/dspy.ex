@@ -156,10 +156,9 @@ defmodule Dspy.LM.ReqLLM do
     tag = make_ref()
     context = Context.capture()
 
-    {owner, owner_ref} =
-      spawn_monitor(fn ->
-        owner = self()
-        spawn(fn -> monitor_stream_owner(caller, owner) end)
+    {:ok, owner} =
+      Task.Supervisor.start_child(Dspy.TaskSupervisor, fn ->
+        Dspy.ProcessOwnership.watch(caller, self(), :shutdown)
 
         result =
           Context.with_context(context, fn -> open_provider_stream(lm, input, opts, operation) end)
@@ -173,6 +172,8 @@ defmodule Dspy.LM.ReqLLM do
         # Close provider children without an abnormal exit's crash report.
         exit(:shutdown)
       end)
+
+    owner_ref = Process.monitor(owner)
 
     receive do
       {^tag, result} ->
@@ -188,16 +189,6 @@ defmodule Dspy.LM.ReqLLM do
 
       {:DOWN, ^owner_ref, :process, ^owner, reason} ->
         {:error, {:stream_owner_exited, reason}}
-    end
-  end
-
-  defp monitor_stream_owner(caller, owner) do
-    caller_ref = Process.monitor(caller)
-    owner_ref = Process.monitor(owner)
-
-    receive do
-      {:DOWN, ^caller_ref, :process, ^caller, _reason} -> Process.exit(owner, :shutdown)
-      {:DOWN, ^owner_ref, :process, ^owner, _reason} -> :ok
     end
   end
 
