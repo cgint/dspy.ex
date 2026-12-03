@@ -110,5 +110,4 @@ For stable workflows, prefer defining your own tools explicitly.
 - ReAct uses request maps + stop words: `test/tools_request_map_test.exs`
 - ReAct tool timeouts: `test/tools_react_tool_timeout_test.exs`
 - Tool helper `execute_tool/3` behavior: `test/tools_execute_tool_test.exs`
-- ToolRegistry auto-start: `test/tools_registry_autostart_test.exs`
 - Builtin tools metadata honesty: `test/tools_builtin_tools_test.exs`
