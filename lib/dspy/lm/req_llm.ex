@@ -160,6 +160,10 @@ defmodule Dspy.LM.ReqLLM do
       Task.Supervisor.start_child(Dspy.TaskSupervisor, fn ->
         Dspy.ProcessOwnership.watch(caller, self(), :shutdown)
 
+        receive do
+          {^tag, :start} -> :ok
+        end
+
         result =
           Context.with_context(context, fn -> open_provider_stream(lm, input, opts, operation) end)
 
@@ -174,6 +178,7 @@ defmodule Dspy.LM.ReqLLM do
       end)
 
     owner_ref = Process.monitor(owner)
+    send(owner, {tag, :start})
 
     receive do
       {^tag, result} ->

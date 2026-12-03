@@ -77,11 +77,21 @@ defmodule Dspy.LM.ReqLLMStreamingTest do
       child = spawn_link(fn -> receive do: (:stop -> :ok) end)
       send(observer, {:trapping_client, self(), child})
 
-      if caller = opts[:kill_caller], do: Process.exit(caller, :kill)
+      if caller = opts[:kill_caller] do
+        receive do
+          :proceed_kill -> Process.exit(caller, :kill)
+        end
+      end
 
       receive do
         :release -> {:error, :released}
       end
+    end
+  end
+
+  defmodule ImmediateKillClient do
+    def stream_text(_model, _input, _opts) do
+      Process.exit(self(), :kill)
     end
   end
 
@@ -295,9 +305,19 @@ defmodule Dspy.LM.ReqLLMStreamingTest do
 
     provider_ref = Process.monitor(provider_owner)
     child_ref = Process.monitor(child)
+    send(provider_owner, :proceed_kill)
     assert_receive {:DOWN, ^caller_ref, :process, ^caller, :killed}, @wait
     assert_receive {:DOWN, ^provider_ref, :process, ^provider_owner, :killed}, @wait
     assert_receive {:DOWN, ^child_ref, :process, ^child, :killed}, @wait
+  end
+
+  test "immediate owner kill during startup always reports :killed instead of :noproc" do
+    lm = LM.ReqLLM.new(model: @model, client_module: ImmediateKillClient)
+
+    for _ <- 1..100 do
+      assert {:error, {:stream_owner_exited, :killed}} =
+               LM.stream_generate(lm, @request, fn _ -> :ok end)
+    end
   end
 
   test "normal release shuts down a trapping owner without a crash report" do
