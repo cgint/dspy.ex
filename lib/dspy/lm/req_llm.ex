@@ -97,7 +97,8 @@ defmodule Dspy.LM.ReqLLM do
       text = lm.response_module.text(response)
       finish_reason = lm.response_module.finish_reason(response)
       usage = lm.response_module.usage(response)
-      normalized_response(text || "", finish_reason, usage)
+      logprobs = extract_logprobs(response)
+      normalized_response(text || "", finish_reason, usage, logprobs)
     end
   end
 
@@ -110,25 +111,44 @@ defmodule Dspy.LM.ReqLLM do
         _ -> Jason.encode!(object)
       end
 
+    logprobs = extract_logprobs(response)
+
     normalized_response(
       text,
       lm.response_module.finish_reason(response),
-      lm.response_module.usage(response)
+      lm.response_module.usage(response),
+      logprobs
     )
   end
 
-  defp normalized_response(text, finish_reason, usage) do
+  defp normalized_response(text, finish_reason, usage, logprobs) do
     {:ok,
      %{
        choices: [
-         %{
-           message: %{role: "assistant", content: text},
-           finish_reason: finish_reason && Atom.to_string(finish_reason)
-         }
+         build_choice(text, finish_reason, logprobs)
        ],
        usage: map_usage(usage)
      }}
   end
+
+  defp build_choice(text, finish_reason, nil) do
+    %{
+      message: %{role: "assistant", content: text},
+      finish_reason: normalize_finish_reason(finish_reason)
+    }
+  end
+
+  defp build_choice(text, finish_reason, logprobs) do
+    %{
+      message: %{role: "assistant", content: text},
+      finish_reason: normalize_finish_reason(finish_reason),
+      logprobs: logprobs
+    }
+  end
+
+  defp normalize_finish_reason(nil), do: nil
+  defp normalize_finish_reason(atom) when is_atom(atom), do: Atom.to_string(atom)
+  defp normalize_finish_reason(str) when is_binary(str), do: str
 
   defp native_object_contract(%{output_contract: contract}, model) when is_map(contract) do
     if native_structured_model?(model), do: {:ok, contract}, else: :fallback
@@ -536,4 +556,15 @@ defmodule Dspy.LM.ReqLLM do
 
   defp maybe_put(opts, _key, nil), do: opts
   defp maybe_put(opts, key, value), do: Keyword.put(opts, key, value)
+
+  # Extract logprobs from provider_meta if present and not nil.
+  # Returns nil for absence, allowing normalized_response to conditionally include it.
+  defp extract_logprobs(response) when is_map(response) do
+    case Map.get(response, :provider_meta) do
+      %{logprobs: lp} when not is_nil(lp) -> lp
+      _ -> nil
+    end
+  end
+
+  defp extract_logprobs(_), do: nil
 end

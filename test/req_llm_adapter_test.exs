@@ -12,14 +12,29 @@ defmodule DspyReqLLMAdapterTest do
     def text(:fake_resp), do: "hi"
     def text(:object_resp), do: nil
     def text(:empty_object_resp), do: ""
+    def text(:fake_resp_with_logprobs), do: "hi"
+    def text(:object_resp_with_logprobs), do: nil
+
     def object(:object_resp), do: %{"result" => "native"}
     def object(:empty_object_resp), do: %{"result" => "native"}
+    def object(:object_resp_with_logprobs), do: %{"result" => "native"}
+
     def finish_reason(:fake_resp), do: :stop
     def finish_reason(:object_resp), do: :stop
     def finish_reason(:empty_object_resp), do: :stop
+    def finish_reason(:fake_resp_with_logprobs), do: :stop
+    def finish_reason(:object_resp_with_logprobs), do: :stop
+
     def usage(:fake_resp), do: %{input_tokens: 1, output_tokens: 2, total_tokens: 3}
     def usage(:object_resp), do: %{input_tokens: 4, output_tokens: 5, total_tokens: 9}
     def usage(:empty_object_resp), do: %{input_tokens: 4, output_tokens: 5, total_tokens: 9}
+    def usage(:fake_resp_with_logprobs), do: %{input_tokens: 1, output_tokens: 2, total_tokens: 3}
+
+    def usage(:object_resp_with_logprobs),
+      do: %{input_tokens: 4, output_tokens: 5, total_tokens: 9}
+
+    # provider_meta is accessed via Map.get in extract_logprobs, so we need to define it on the response struct
+    # But since these are atoms, we can't add a field. We'll use a wrapper module for testing.
   end
 
   defmodule FakeReqLLM do
@@ -231,5 +246,122 @@ defmodule DspyReqLLMAdapterTest do
 
     assert_receive {:req_llm_call, "openai:gpt-4.1-mini", "Hello", opts}
     assert opts[:temperature] == 0.7
+  end
+
+  describe "logprobs extraction" do
+    defmodule LogprobsResponse do
+      def text(_), do: "test response"
+      def finish_reason(_), do: :stop
+      def usage(_), do: %{input_tokens: 10, output_tokens: 5, total_tokens: 15}
+    end
+
+    defmodule FakeReqLLMWithLogprobs do
+      def generate_text(_model, _input, _opts) do
+        {:ok, %{provider_meta: %{logprobs: [%{token: "hello", logprob: -0.1}]}}}
+      end
+    end
+
+    test "surfaces logprobs on choices[0] when provider_meta contains them" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          client_module: FakeReqLLMWithLogprobs,
+          context_module: FakeContext,
+          response_module: LogprobsResponse
+        )
+
+      assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
+
+      assert [%{logprobs: logprobs}] = response.choices
+      assert is_list(logprobs)
+      assert [%{token: "hello", logprob: -0.1}] = logprobs
+    end
+
+    test "omits logprobs key when provider_meta is absent" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          client_module: FakeReqLLM,
+          context_module: FakeContext,
+          response_module: FakeResponse
+        )
+
+      assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
+
+      # logprobs key should not be present
+      [choice] = response.choices
+      refute Map.has_key?(choice, :logprobs)
+    end
+
+    test "omits logprobs key when provider_meta.logprobs is nil" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          client_module: FakeReqLLM,
+          context_module: FakeContext,
+          response_module: FakeResponse
+        )
+
+      assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
+
+      [choice] = response.choices
+      refute Map.has_key?(choice, :logprobs)
+    end
+  end
+
+  describe "finish_reason normalization" do
+    test "normalizes atom finish_reason to string" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          client_module: FakeReqLLM,
+          context_module: FakeContext,
+          response_module: FakeResponse
+        )
+
+      assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
+      [choice] = response.choices
+      assert choice.finish_reason == "stop"
+    end
+
+    test "normalizes string finish_reason without modification" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          client_module: FakeReqLLM,
+          context_module: FakeContext,
+          response_module: DspyReqLLMAdapterTest.StringFinishReasonResponse
+        )
+
+      assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
+      [choice] = response.choices
+      assert choice.finish_reason == "length"
+    end
+
+    test "preserves nil finish_reason" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          client_module: FakeReqLLM,
+          context_module: FakeContext,
+          response_module: DspyReqLLMAdapterTest.NilFinishReasonResponse
+        )
+
+      assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
+      [choice] = response.choices
+      assert choice.finish_reason == nil
+    end
+
+    defmodule StringFinishReasonResponse do
+      def text(_), do: "test"
+      def finish_reason(_), do: "length"
+      def usage(_), do: %{input_tokens: 1, output_tokens: 1, total_tokens: 2}
+    end
+
+    defmodule NilFinishReasonResponse do
+      def text(_), do: "test"
+      def finish_reason(_), do: nil
+      def usage(_), do: %{input_tokens: 1, output_tokens: 1, total_tokens: 2}
+    end
   end
 end
