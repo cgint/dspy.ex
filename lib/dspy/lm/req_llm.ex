@@ -146,7 +146,7 @@ defmodule Dspy.LM.ReqLLM do
     }
   end
 
-  defp normalize_finish_reason(nil), do: nil
+  defp normalize_finish_reason(reason) when reason in [nil, false], do: nil
   defp normalize_finish_reason(atom) when is_atom(atom), do: Atom.to_string(atom)
   defp normalize_finish_reason(str) when is_binary(str), do: str
 

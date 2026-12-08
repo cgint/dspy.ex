@@ -293,19 +293,70 @@ defmodule DspyReqLLMAdapterTest do
       refute Map.has_key?(choice, :logprobs)
     end
 
-    test "omits logprobs key when provider_meta.logprobs is nil" do
+    defmodule FakeReqLLMNilProviderMeta do
+      def generate_text(_model, _input, _opts), do: {:ok, %{provider_meta: nil}}
+    end
+
+    defmodule FakeReqLLMNilLogprobs do
+      def generate_text(_model, _input, _opts), do: {:ok, %{provider_meta: %{logprobs: nil}}}
+    end
+
+    defmodule FakeObjectGenWithLogprobs do
+      def generate_object(_model, _input, _contract, _opts) do
+        {:ok, %{provider_meta: %{logprobs: [%{token: "{", logprob: -0.02}]}}}
+      end
+    end
+
+    defmodule ObjectLogprobsResponse do
+      def object(_), do: %{"answer" => "ok"}
+      def text(_), do: ~s({"answer":"ok"})
+      def finish_reason(_), do: :stop
+      def usage(_), do: %{input_tokens: 10, output_tokens: 5, total_tokens: 15}
+    end
+
+    test "omits logprobs key when provider_meta is nil" do
       lm =
         Dspy.LM.ReqLLM.new(
           model: "openai:gpt-4.1-mini",
-          client_module: FakeReqLLM,
+          client_module: FakeReqLLMNilProviderMeta,
           context_module: FakeContext,
-          response_module: FakeResponse
+          response_module: LogprobsResponse
         )
 
       assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
 
       [choice] = response.choices
       refute Map.has_key?(choice, :logprobs)
+    end
+
+    test "omits logprobs key when provider_meta.logprobs is nil" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          client_module: FakeReqLLMNilLogprobs,
+          context_module: FakeContext,
+          response_module: LogprobsResponse
+        )
+
+      assert {:ok, response} = Dspy.LM.generate(lm, %{prompt: "test"})
+
+      [choice] = response.choices
+      refute Map.has_key?(choice, :logprobs)
+    end
+
+    test "surfaces logprobs on native object responses" do
+      lm =
+        Dspy.LM.ReqLLM.new(
+          model: "openai:gpt-4.1-mini",
+          generation_module: FakeObjectGenWithLogprobs,
+          context_module: FakeContext,
+          response_module: ObjectLogprobsResponse
+        )
+
+      assert {:ok, response} =
+               Dspy.LM.generate(lm, %{prompt: "test", output_contract: %{"type" => "object"}})
+
+      assert [%{logprobs: [%{token: "{", logprob: -0.02}]}] = response.choices
     end
   end
 
